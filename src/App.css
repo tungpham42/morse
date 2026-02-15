@@ -1,0 +1,113 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fira+Code:wght@400;600&display=swap");
+
+body {
+  margin: 0;
+  padding: 0;
+  /* Warm, cozy gradient background */
+  background: linear-gradient(135deg, #fdfbf7 0%, #e2d1c3 100%);
+  font-family: "DM Sans", sans-serif !important;
+  min-height: 100vh;
+  color: #2c3e50;
+}
+
+/* Custom Scrollbar for a polished look */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.05);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 4px;
+}
+
+/* Ant Design Overrides for "Cozy" feel */
+.ant-btn-primary {
+  background-color: #fa8c16; /* Warm Orange */
+  border-color: #fa8c16;
+  box-shadow: 0 4px 14px rgba(250, 140, 22, 0.4);
+}
+.ant-btn-dashed:hover {
+  border-color: #fa8c16 !important;
+  color: #fa8c16 !important;
+}
+.ant-btn-primary:hover {
+  background-color: #d46b08 !important;
+  border-color: #d46b08 !important;
+}
+
+/* Tabs Styling Override */
+.ant-tabs-ink-bar {
+  background: #fa8c16 !important;
+}
+.ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn,
+.ant-tabs-tab:hover .ant-tabs-tab-btn,
+.ant-tabs-tab-btn:hover,
+.ant-tabs-tab-btn:focus,
+.ant-tabs-tab-btn:active {
+  color: #fa8c16 !important;
+  font-weight: 700;
+}
+.ant-tabs-tab:hover {
+  color: #d46b08 !important;
+}
+
+.morse-terminal {
+  font-family: "Fira Code", "Courier New", monospace !important;
+}
+
+/* Animation for the logo/icon */
+@keyframes float {
+  0% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+.floating-icon {
+  animation: float 3s ease-in-out infinite;
+}
+
+/* Reference Grid Styles */
+.morse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.morse-key {
+  background: #fdfbf7;
+  border: 1px solid #efe6dc;
+  border-radius: 12px;
+  padding: 10px;
+  text-align: center;
+  transition: all 0.2s ease;
+}
+
+.morse-key:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(250, 140, 22, 0.15);
+  border-color: #fa8c16;
+}
+
+.key-char {
+  display: block;
+  font-weight: 700;
+  color: #fa8c16; /* Warm Orange */
+  font-size: 18px;
+  margin-bottom: 4px;
+}
+
+.key-code {
+  display: block;
+  font-family: "Fira Code", monospace;
+  color: #2c3e50;
+  font-size: 14px;
+}
