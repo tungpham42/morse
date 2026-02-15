@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import axios from "axios";
 import {
   Card,
@@ -19,6 +19,8 @@ import {
   WifiOutlined,
   ReadOutlined,
   ArrowUpOutlined,
+  PlayCircleOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 
 const { TextArea } = Input;
@@ -30,7 +32,6 @@ interface AudioResponse {
 }
 
 // --- Data: Morse Character Map ---
-// Includes letters, numbers, and ITU-R standard punctuation/symbols
 const MORSE_CODE_MAP = [
   // Letters
   { char: "A", code: ".-" },
@@ -59,7 +60,6 @@ const MORSE_CODE_MAP = [
   { char: "X", code: "-..-" },
   { char: "Y", code: "-.--" },
   { char: "Z", code: "--.." },
-
   // Numbers
   { char: "0", code: "-----" },
   { char: "1", code: ".----" },
@@ -71,37 +71,56 @@ const MORSE_CODE_MAP = [
   { char: "7", code: "--..." },
   { char: "8", code: "---.." },
   { char: "9", code: "----." },
-
-  // Punctuation & Symbols (ITU-R M.1677-1 & Common)
-  { char: "!", code: "-.-.--" }, // Exclamation (KW)
-  { char: "@", code: ".--.-." }, // At Sign (AC)
-  { char: "$", code: "...-..-" }, // Dollar (SX)
-  { char: ".", code: ".-.-.-" }, // Period
-  { char: ",", code: "--..--" }, // Comma
-  { char: "?", code: "..--.." }, // Question Mark
-  { char: "/", code: "-..-." }, // Slash
-  { char: "(", code: "-.--." }, // Open Parenthesis
-  { char: ")", code: "-.--.-" }, // Close Parenthesis
-  { char: "&", code: ".-..." }, // Ampersand (Wait/AS)
-  { char: ":", code: "---..." }, // Colon
-  { char: ";", code: "-.-.-." }, // Semicolon
-  { char: "=", code: "-...-" }, // Equals (Double Dash/BT)
-  { char: "+", code: ".-.-." }, // Plus (End of Message/AR)
-  { char: "-", code: "-....-" }, // Hyphen/Minus
-  { char: "_", code: "..--.-" }, // Underscore
-  { char: "'", code: ".----." }, // Apostrophe
-  { char: '"', code: ".-..-." }, // Double Quote
+  // Punctuation & Symbols
+  { char: "!", code: "-.-.--" },
+  { char: "@", code: ".--.-." },
+  { char: "$", code: "...-..-" },
+  { char: ".", code: ".-.-.-" },
+  { char: ",", code: "--..--" },
+  { char: "?", code: "..--.." },
+  { char: "/", code: "-..-." },
+  { char: "(", code: "-.--." },
+  { char: ")", code: "-.--.-" },
+  { char: "&", code: ".-..." },
+  { char: ":", code: "---..." },
+  { char: ";", code: "-.-.-." },
+  { char: "=", code: "-...-" },
+  { char: "+", code: ".-.-." },
+  { char: "-", code: "-....-" },
+  { char: "_", code: "..--.-" },
+  { char: "'", code: ".----." },
+  { char: '"', code: ".-..-." },
 ];
+
+// --- Audio Constants ---
+const DOT_DURATION = 100; // ms
+const DASH_DURATION = DOT_DURATION * 3;
+const SYMBOL_SPACE = DOT_DURATION; // Space between dots/dashes
+const LETTER_SPACE = DOT_DURATION * 3; // Space between letters
+const WORD_SPACE = DOT_DURATION * 7; // Space between words
+const FREQUENCY = 600; // Hz
 
 const MorseTranslator: React.FC = () => {
   const [input, setInput] = useState<string>("");
   const [output, setOutput] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [audioLoading, setAudioLoading] = useState<boolean>(false);
+  const [isPlayingMorse, setIsPlayingMorse] = useState<boolean>(false);
   const [showHints, setShowHints] = useState<boolean>(false);
 
   // Track active tab: "text-to-morse" or "morse-to-text"
   const [activeTab, setActiveTab] = useState<string>("text-to-morse");
+
+  // Refs for Web Audio API
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const timeoutsRef = useRef<number[]>([]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      stopMorseSound();
+    };
+  }, []);
 
   // --- Logic: Local Translation ---
 
@@ -111,31 +130,23 @@ const MorseTranslator: React.FC = () => {
       .toUpperCase()
       .split("")
       .map((char) => {
-        // Handle space specifically as the word separator
         if (char === " ") return "/";
-
-        // Find matching character in the map
         const found = MORSE_CODE_MAP.find((item) => item.char === char);
-
-        // Return code if found, else return nothing (skip unknown chars like #, *)
         return found ? found.code : "";
       })
-      .filter((code) => code !== "") // Remove empty strings
-      .join(" "); // Join letters with a space
+      .filter((code) => code !== "")
+      .join(" ");
   };
 
   // 2. Morse -> Text
   const translateToEnglish = (morse: string): string => {
     return morse
       .trim()
-      .split(" ") // Split by Morse character spaces
+      .split(" ")
       .map((code) => {
-        // Handle word separator (/)
         if (code === "/") return " ";
-
-        // Find matching character in the map
         const found = MORSE_CODE_MAP.find((item) => item.code === code);
-        return found ? found.char : "?"; // Return '?' for unknown codes
+        return found ? found.char : "?";
       })
       .join("");
   };
@@ -147,7 +158,6 @@ const MorseTranslator: React.FC = () => {
     }
 
     setLoading(true);
-
     // Simulate a brief processing delay for effect
     setTimeout(() => {
       let result = "";
@@ -163,13 +173,102 @@ const MorseTranslator: React.FC = () => {
 
   const handleTabChange = (key: string) => {
     setActiveTab(key);
-    // Clear fields on tab switch for a clean state
+    stopMorseSound();
     setInput("");
     setOutput("");
   };
 
-  // --- API Handler: Text to Speech ---
-  const handleSpeak = async (textToSpeak: string) => {
+  // --- Audio Logic: Morse Beeper (Oscillator) ---
+
+  const playTone = (ctx: AudioContext, duration: number, startTime: number) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.value = FREQUENCY;
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    // Smooth envelope to avoid clicking sounds
+    gain.gain.setValueAtTime(0, startTime);
+    gain.gain.linearRampToValueAtTime(1, startTime + 0.01);
+    gain.gain.setValueAtTime(1, startTime + duration / 1000 - 0.01);
+    gain.gain.linearRampToValueAtTime(0, startTime + duration / 1000);
+
+    osc.start(startTime);
+    osc.stop(startTime + duration / 1000);
+  };
+
+  const playMorseSound = (morseCode: string) => {
+    // 1. Stop any existing playback (closes old context)
+    stopMorseSound();
+
+    // 2. Create NEW Audio Context for this session
+    // We do NOT check for existing one, we always create fresh to ensure clean state
+    const AudioContextClass =
+      window.AudioContext || (window as any).webkitAudioContext;
+    const newCtx = new AudioContextClass();
+    audioContextRef.current = newCtx;
+
+    setIsPlayingMorse(true);
+
+    // 3. Parse Morse Code and Schedule Tones using the new Context
+    let currentTime = newCtx.currentTime;
+    const cleanCode = morseCode.trim();
+    let totalDuration = 0;
+
+    for (let i = 0; i < cleanCode.length; i++) {
+      const char = cleanCode[i];
+
+      if (char === ".") {
+        playTone(newCtx, DOT_DURATION, currentTime);
+        currentTime += DOT_DURATION / 1000;
+        currentTime += SYMBOL_SPACE / 1000;
+        totalDuration += DOT_DURATION + SYMBOL_SPACE;
+      } else if (char === "-" || char === "_") {
+        playTone(newCtx, DASH_DURATION, currentTime);
+        currentTime += DASH_DURATION / 1000;
+        currentTime += SYMBOL_SPACE / 1000;
+        totalDuration += DASH_DURATION + SYMBOL_SPACE;
+      } else if (char === " ") {
+        // Space between letters
+        currentTime += (LETTER_SPACE - SYMBOL_SPACE) / 1000;
+        totalDuration += LETTER_SPACE - SYMBOL_SPACE;
+      } else if (char === "/") {
+        // Space between words
+        currentTime += (WORD_SPACE - SYMBOL_SPACE) / 1000;
+        totalDuration += WORD_SPACE - SYMBOL_SPACE;
+      }
+    }
+
+    // 4. Schedule state reset after playback finishes
+    const timeoutId = window.setTimeout(() => {
+      setIsPlayingMorse(false);
+      // Optional: Close context after playback to free resources
+      // stopMorseSound(); // Can be called here if auto-cleanup is desired
+    }, totalDuration + 100);
+
+    timeoutsRef.current.push(timeoutId);
+  };
+
+  const stopMorseSound = () => {
+    // 1. Clear UI Reset Timeouts
+    timeoutsRef.current.forEach((id) => clearTimeout(id));
+    timeoutsRef.current = [];
+
+    // 2. Close Audio Context (stops all scheduled sounds immediately)
+    if (audioContextRef.current) {
+      // We don't wait for the promise; we assume it's closing and discard the ref.
+      audioContextRef.current.close().catch((err) => console.error(err));
+      audioContextRef.current = null;
+    }
+
+    setIsPlayingMorse(false);
+  };
+
+  // --- API Handler: Text to Speech (English) ---
+  const handleSpeakEnglish = async (textToSpeak: string) => {
     if (!textToSpeak.trim()) return;
 
     setAudioLoading(true);
@@ -203,7 +302,6 @@ const MorseTranslator: React.FC = () => {
   };
 
   // --- UI Helpers ---
-
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
     message.success("Copied to clipboard!");
@@ -228,7 +326,6 @@ const MorseTranslator: React.FC = () => {
     boxShadow: "inset 0 2px 10px rgba(0,0,0,0.5)",
   };
 
-  // Determine placeholder/labels based on mode
   const isTextToMorse = activeTab === "text-to-morse";
   const inputPlaceholder = isTextToMorse
     ? "Type your message here (e.g. Hello World)..."
@@ -292,26 +389,45 @@ const MorseTranslator: React.FC = () => {
                 {inputLabel}
               </Text>
               <Space>
-                {input && (
+                {/* MODE: Morse->Text | Allow playing Input (Morse) */}
+                {!isTextToMorse && input && (
+                  <Button
+                    type="text"
+                    size="small"
+                    shape="round"
+                    icon={
+                      isPlayingMorse ? <StopOutlined /> : <PlayCircleOutlined />
+                    }
+                    onClick={() =>
+                      isPlayingMorse ? stopMorseSound() : playMorseSound(input)
+                    }
+                    danger={isPlayingMorse}
+                  >
+                    {isPlayingMorse ? "Stop Signal" : "Play Signal"}
+                  </Button>
+                )}
+
+                {/* MODE: Text->Morse | Allow reading Input (English) */}
+                {isTextToMorse && input && (
                   <Button
                     type="text"
                     size="small"
                     shape="round"
                     icon={<SoundOutlined />}
                     loading={audioLoading}
-                    onClick={() => handleSpeak(input)}
-                    // Only speak input if it is English text
-                    disabled={!isTextToMorse}
+                    onClick={() => handleSpeakEnglish(input)}
                   >
                     Read Aloud
                   </Button>
                 )}
+
                 <Button
                   type="text"
                   size="small"
                   danger
                   icon={<DeleteOutlined />}
                   onClick={() => {
+                    stopMorseSound();
                     setInput("");
                     setOutput("");
                   }}
@@ -333,7 +449,6 @@ const MorseTranslator: React.FC = () => {
                 padding: "16px",
                 fontSize: "18px",
                 background: "#fafafa",
-                // Use monospace font for input if user is typing Morse
                 fontFamily: !isTextToMorse
                   ? "'Fira Code', monospace"
                   : "inherit",
@@ -384,18 +499,42 @@ const MorseTranslator: React.FC = () => {
                   {outputLabel}
                 </Text>
                 <Space>
-                  {/* Speak output only if we converted TO English */}
+                  {/* MODE: Text->Morse | Allow playing Output (Morse) */}
+                  {isTextToMorse && output && (
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={
+                        isPlayingMorse ? (
+                          <StopOutlined />
+                        ) : (
+                          <PlayCircleOutlined />
+                        )
+                      }
+                      onClick={() =>
+                        isPlayingMorse
+                          ? stopMorseSound()
+                          : playMorseSound(output)
+                      }
+                      danger={isPlayingMorse}
+                    >
+                      {isPlayingMorse ? "Stop Signal" : "Play Signal"}
+                    </Button>
+                  )}
+
+                  {/* MODE: Morse->Text | Allow reading Output (English) */}
                   {!isTextToMorse && output && (
                     <Button
                       type="text"
                       size="small"
                       icon={<SoundOutlined />}
                       loading={audioLoading}
-                      onClick={() => handleSpeak(output)}
+                      onClick={() => handleSpeakEnglish(output)}
                     >
                       Listen
                     </Button>
                   )}
+
                   <Button
                     size="small"
                     type="dashed"
